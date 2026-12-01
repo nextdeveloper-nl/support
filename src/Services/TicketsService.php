@@ -6,6 +6,7 @@ use Illuminate\Http\Exceptions\HttpResponseException;
 use NextDeveloper\Commons\Common\Enums\GenericErrorCodes;
 use NextDeveloper\Commons\Helpers\DatabaseHelper;
 use NextDeveloper\Commons\Helpers\ObjectHelper;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use NextDeveloper\IAM\Database\Models\Accounts;
 use NextDeveloper\IAM\Database\Scopes\AuthorizationScope;
@@ -56,6 +57,7 @@ class TicketsService extends AbstractTicketsService
 
         $data = self::normalizeCategory($data);
         $data = self::resolveObject($data);
+        $data = self::dropKindWhenUnsupported($data);
 
         $ticket = parent::update($id, $data);
 
@@ -74,6 +76,7 @@ class TicketsService extends AbstractTicketsService
         $data = self::normalizeCategory($data);
         $data = self::resolveObject($data);
         $data = self::applySlaDueDates($data);
+        $data = self::dropKindWhenUnsupported($data);
 
         $ticket = parent::create($data);
 
@@ -240,7 +243,7 @@ class TicketsService extends AbstractTicketsService
             ->where('is_active', true)
             ->whereNull('iam_account_id')
             //  A policy for an application's own ticket kind is chosen by that application.
-            ->whereNull('kind')
+            ->when(self::hasKindColumn('support_sla_policies'), fn ($query) => $query->whereNull('kind'))
             ->whereNull('deleted_at')
             ->first();
 
@@ -257,6 +260,32 @@ class TicketsService extends AbstractTicketsService
         }
 
         return $data;
+    }
+
+    /**
+     * The `kind` columns come from a schema script that a database may not have run yet. Without
+     * them, a ticket has no kind, so it is written without one instead of failing.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private static function dropKindWhenUnsupported(array $data): array
+    {
+        if (array_key_exists('kind', $data) && ! self::hasKindColumn('support_tickets')) {
+            unset($data['kind']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Whether the table has the `kind` column, looked up once per process.
+     */
+    private static function hasKindColumn(string $table): bool
+    {
+        static $hasKind = [];
+
+        return $hasKind[$table] ??= Schema::hasColumn($table, 'kind');
     }
 
     /**
